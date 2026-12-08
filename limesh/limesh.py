@@ -1,14 +1,37 @@
 from datetime import datetime, date, timedelta
 from schoolmospy import StudentClient
+from pathlib import Path
 import asyncio
-import aiohttp
 import httpx
 import json
 
+def load_user_info(path: str = "user_profile_info.txt") -> dict:
+    file = Path(path)
+    if not file.exists():
+        raise FileNotFoundError(f"Файл {path} не найден. Создайте его с полями token и profile_id.")
+
+    info = {}
+    for line in file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        info[key.strip()] = value.strip()
+
+    if "token" not in info or "profile_id" not in info:
+        raise ValueError("В файле должны быть указаны token и profile_id")
+
+    info["profile_id"] = int(info["profile_id"])
+    return info
+
+
+user = load_user_info()
 client = StudentClient(
-        token="eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIyNjg0NTk0Iiwic2NwIjoib3BlbmlkIHByb2ZpbGUiLCJuYmYiOjE3OTY3Mzg0NjMsIm1zaCI6IjZiMmVmZmE1LTBlNDAtNDI3Yy1iZWFlLWY2NzdlYWRlY2UwMCIsImF0aCI6InN1ZGlyIiwiaXNzIjoiaHR0cHM6XC9cL3NjaG9vbC5tb3MucnUiLCJybHMiOiJ7MTpbMjA6MjpbXSwzMDo0OltdLDQwOjE6W10sMTQ3OjY1OltdLDE4MzoxNjpbXSwyMTE6MTk6W10sNDE1OjYxOltdLDUyNTo0NDpbXSw1MzM6NDg6W10sNjQwOjc4OltdXX0iLCJleHAiOjE3OTY3NjcyNjMsImlhdCI6MTc5NjczODQ2MywianRpIjoiODA2NzgxMWItYTM2ZC00MGI0LWE3ODEtMWJhMzZkNDBiNDIwIiwic3NvIjoiM2YxYzlhNWMtNDNiYS00MTI2LTkyNzctNTdmY2I5YWQzYWQ4In0.a-w0YctqJtXgzj8JKMmcx7SpchKN1v-VoyZwRF8IBVMPgwmuNP0ACGLF7wmVd9kMMhIF8Q2zwbXG-IohUCvWDjDAZPx-y14rkH4kyVRly0eQepPMqR_w9W6nA9-Tj5Wpw8EJkbmKRx0RLCJDOLpmh4KyzLNUkC4Ws4jwQaTkG5IZwQzNT7ysi-fAavh0RZ7FI1FZou5bOiRNlu5MXRgtvo_Zh4fS0d0ogciDM6SDt6Mzw3Fih7ZmGxK7tbNtegaxWbT5qnJSKkWs7gA2iyEnd-PdNpMu1-W6mbsGF0NFt1k54TFe-o-U2tkOp3v6wgKADW5XzZxF70oS5lninarWPA",
-        profile_id=13695495
-    )
+    token=user["token"],
+    profile_id=user["profile_id"]
+)
 
 async def get_me_raw(client):
     url = f"{client.base_url}/api/family/web/v1/profile"
@@ -23,8 +46,12 @@ async def get_me_raw(client):
             raise Exception(f"Ошибка получения профиля: {resp.status_code} - {text.decode()}")
 
 async def get_schedule(client):
+
     raw_profile = await get_me_raw(client)
-    contingent_guid = raw_profile.children[0].contingent_guid
+    children = raw_profile.get("children", [])
+    if not children:
+        raise Exception("В профиле нет данных о детях")
+    contingent_guid = children[0].get("contingent_guid")
 
     today = date.today()
 
@@ -34,11 +61,24 @@ async def get_schedule(client):
         contingent_guid=contingent_guid
     )
 
+    structured = []
     for event in events.response:
-        print(f"Предмет: {event.subject_name}")
-        print(f"Время: {event.begin_time} - {event.end_time}")
-        print(f"Кабинет: {event.room_name}")
-        print("---")
+        hw = event.homework if isinstance(event.homework, dict) else {}
+        hw_desc = hw.get("descriptions", [])
+
+        item = {
+            "subject": event.subject_name,
+            "start": event.start_at,
+            "finish": event.finish_at,
+            "room": f"{event.room_name} ({event.room_number})" if event.room_number else event.room_name,
+            "cancelled": event.cancelled,
+            "replaced": event.replaced,
+            "lesson_type": event.lesson_type,
+            "homework": "; ".join(hw_desc) if hw_desc else "не задано",
+        }
+        structured.append(item)
+
+    return structured
 
 
 async def homeworks(delta):
@@ -105,5 +145,9 @@ def structure_homeworks(payload):
 
 structured = structure_homeworks(asyncio.run(homeworks(1)))
 print(json.dumps(structured, ensure_ascii=False, indent=2))
+print("___________________________________________________")
 asyncio.run(info_profile(client))
-asyncio.run(get_schedule(client))
+print("___________________________________________________")
+schedule = asyncio.run(get_schedule(client))
+print(json.dumps(schedule, ensure_ascii=False, indent=2))
+
