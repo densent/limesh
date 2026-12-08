@@ -362,3 +362,5 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 /limesh/user_profile_info.txt
+/limesh/today.json
+/limesh/tomorrow.json
